@@ -4,7 +4,7 @@ const SURFS = [['tent', 'Tent'], ['zinc', 'Tin roof'], ['glass', 'Window'], ['le
 const TIMES = [0, 15, 30, 60, 90]; // sleep timer steps in minutes; 0 is off
 const FREQ_TFREQ = [0, 20, 65]; // Never / Sometimes / Often, as the engine's 0..100 (6 strikes a minute at 100)
 const BFT = ['Calm', 'Light air', 'Light breeze', 'Gentle breeze', 'Moderate breeze', 'Fresh breeze', 'Strong breeze', 'Near gale', 'Gale', 'Strong gale'];
-// What each surface shows, as chosen on the canvas: a photo at night, a painted texture at night, a video day and night.
+// What each surface shows, day and night alike: a photo, a painted texture or a video; the rest is drawn in CSS.
 const NIGHT_PHOTO = { umbrella: 'media/umbrella-1.jpg' };
 const NIGHT_ART = { leaves: 2 }; // paint.js variant
 const VIDEO = { pond: true };
@@ -68,7 +68,7 @@ function surfaceHTML(kind, w, h, o = {}) {
   return `<div style="position:relative;overflow:hidden;width:${w}px;height:${h}px;background:${BG[kind] || BG.zinc}">${html}${o.dry ? '' : wet}<i style="${abs}inset:0;background:radial-gradient(120% 120% at 50% 45%,transparent 55%,rgba(0,0,0,.36))"></i></div>`;
 }
 
-/* ---------- painted night texture: paint once, reuse everywhere ---------- */
+/* ---------- painted texture: paint once, reuse everywhere ---------- */
 const art = {}; // kind -> offscreen canvas 390x844 css px
 function artFor(k) {
   if (!NIGHT_ART[k]) return null;
@@ -81,7 +81,7 @@ function artFor(k) {
 let painting = false;
 function artReady(k) { // painting takes ~0.2 s on a Mac, longer on a phone: never inside a tap; the CSS drawing shows meanwhile
   if (!NIGHT_ART[k] || art[k]) return art[k] || null;
-  if (!painting) { painting = true; setTimeout(() => { artFor(k); painting = false; renderSurfaces(); }, 60); }
+  if (!painting) { painting = true; setTimeout(() => { artFor(k); painting = false; renderSurfaces(); neighbours(); }, 60); }
   return null;
 }
 function drawCover(cv, src, w, h) { // like object-fit: cover
@@ -93,16 +93,16 @@ function drawCover(cv, src, w, h) { // like object-fit: cover
 /* ---------- the three places a surface shows: background, porthole, thumbnail ---------- */
 const thumbs = SURFS.map(([k, n], i) => {
   const b = document.createElement('button'); b.setAttribute('aria-pressed', 'false');
-  b.innerHTML = `<span class="thumb">${surfaceHTML(k, 40, 40)}${NIGHT_PHOTO[k] ? `<img class="layer fill" src="${NIGHT_PHOTO[k]}" alt="" hidden>` : ''}${NIGHT_ART[k] ? '<canvas class="layer" hidden></canvas>' : ''}${VIDEO[k] ? '<video class="layer fill" src="media/pond-loop-720.mp4" poster="media/pond-poster.jpg" muted loop playsinline preload="auto"></video>' : ''}</span><span class="name">${n}</span>`;
+  b.innerHTML = `<span class="thumb">${surfaceHTML(k, 40, 40)}${NIGHT_PHOTO[k] ? `<img class="layer fill" src="${NIGHT_PHOTO[k]}" alt="">` : ''}${NIGHT_ART[k] ? '<canvas class="layer" hidden></canvas>' : ''}${VIDEO[k] ? '<video class="layer fill" src="media/pond-loop-720.mp4" poster="media/pond-poster.jpg" muted loop playsinline preload="auto"></video>' : ''}</span><span class="name">${n}</span>`;
   b.addEventListener('click', () => pick(i));
   $('surfaces').append(b); return b;
 });
 let bgSize = '';
 function renderSurfaces() {
-  const k = kind(), dark = isDark(), W = innerWidth, H = innerHeight;
+  const k = kind(), W = innerWidth, H = innerHeight;
   if (bgSize !== k + W + 'x' + H) { bgSize = k + W + 'x' + H; $('surfaceBg').innerHTML = surfaceHTML(k, W, H, { seam: 18 }); }
   if ($('surfacePort').dataset.k !== k) { $('surfacePort').dataset.k = k; $('surfacePort').innerHTML = surfaceHTML(k, 200, 200, { dry: true }); }
-  const photo = dark && NIGHT_PHOTO[k], a = dark ? artReady(k) : null, vid = !!VIDEO[k];
+  const photo = NIGHT_PHOTO[k], a = artReady(k), vid = !!VIDEO[k];
   for (const [img, cv, v, w, h] of [[$('photoBg'), $('artBg'), $('videoBg'), W, H], [$('photoPort'), $('artPort'), $('videoPort'), 200, 200]]) {
     img.hidden = !photo; if (photo) img.src = photo;
     cv.hidden = !a; if (a && cv.dataset.key !== k + w + 'x' + h) { cv.dataset.key = k + w + 'x' + h; drawCover(cv, a, w, h); }
@@ -112,8 +112,7 @@ function renderSurfaces() {
   thumbs.forEach((b, i) => {
     const tk = SURFS[i][0], img = b.querySelector('img'), cv = b.querySelector('canvas'), v = b.querySelector('video');
     b.setAttribute('aria-pressed', String(i === st.i));
-    if (img) img.hidden = !dark;
-    if (cv) { const src = dark ? artReady(tk) : null; cv.hidden = !src; if (src && !cv.dataset.done) { cv.dataset.done = 1; drawCover(cv, src, 40, 40); } }
+    if (cv) { const src = artReady(tk); cv.hidden = !src; if (src && !cv.dataset.done) { cv.dataset.done = 1; drawCover(cv, src, 40, 40); } }
     if (v) v.play().catch(() => {});
   });
 }
@@ -177,17 +176,29 @@ $('ring').addEventListener('pointerdown', (e) => {
   turn(e); el.onpointermove = turn; el.onpointerup = el.onpointercancel = () => { el.onpointermove = null; save(); };
 });
 
-// Swipe the porthole to change surface; the new one slides in from the side the finger moves away from.
-let x0 = null;
+// Swipe the porthole to change surface. The neighbours sit left and right of it inside the strip, so dragging shows the next
+// surface coming in, never an empty hole; on release the strip glides over and the neighbour becomes the surface.
+const PW = 200; // porthole width in its own (unzoomed) px
+let x0 = null, gliding = false;
 const slide = (dx, anim) => { $('slide').style.transition = anim && !still ? 'transform .32s cubic-bezier(.2,.8,.2,1)' : 'none'; $('slide').style.transform = `translateX(${dx}px)`; };
-function pick(i, dir = 0) {
-  if (i === st.i) return;
-  st.i = i; save(); render();
-  if (dir) { slide(dir * 200, false); requestAnimationFrame(() => requestAnimationFrame(() => slide(0, true))); }
+function fillPane(el, k) { // a still copy of a surface: drawing, photo, painted texture or the video's first frame
+  if (el.dataset.k === k && (!NIGHT_ART[k] || el.querySelector('canvas'))) return;
+  el.dataset.k = k;
+  el.innerHTML = surfaceHTML(k, PW, PW, { dry: true }) + (NIGHT_PHOTO[k] ? `<img class="layer fill" src="${NIGHT_PHOTO[k]}" alt="">` : '') + (VIDEO[k] ? '<img class="layer fill" src="media/pond-poster.jpg" alt="">' : '');
+  const a = artReady(k); if (a) { const c = document.createElement('canvas'); c.className = 'layer'; drawCover(c, a, PW, PW); el.append(c); }
 }
-const go = (step) => pick((st.i + step + SURFS.length) % SURFS.length, step);
-$('porthole').addEventListener('pointerdown', (e) => { if (e.target.closest('button')) return; x0 = e.clientX; e.currentTarget.setPointerCapture(e.pointerId); slide(0, false); });
-$('porthole').addEventListener('pointermove', (e) => { if (x0 != null) slide(Math.max(-120, Math.min(120, e.clientX - x0)), false); });
+function neighbours() { const n = SURFS.length; fillPane($('prevPane'), SURFS[(st.i + n - 1) % n][0]); fillPane($('nextPane'), SURFS[(st.i + 1) % n][0]); }
+function pick(i) { if (i === st.i) return; st.i = i; save(); render(); neighbours(); }
+function go(step) { // glide to the neighbour, then make it the surface and put the strip back without a jump
+  if (gliding) return;
+  const i = (st.i + step + SURFS.length) % SURFS.length;
+  if (still) { pick(i); return; }
+  gliding = true; slide(-step * PW, true);
+  setTimeout(() => { pick(i); slide(0, false); gliding = false; }, 320);
+}
+const zoom = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--z')) || 1; // finger px to porthole px
+$('porthole').addEventListener('pointerdown', (e) => { if (e.target.closest('button') || gliding) return; x0 = e.clientX; e.currentTarget.setPointerCapture(e.pointerId); slide(0, false); });
+$('porthole').addEventListener('pointermove', (e) => { if (x0 != null) slide(Math.max(-PW, Math.min(PW, (e.clientX - x0) / zoom())), false); });
 $('porthole').addEventListener('pointerup', (e) => { if (x0 == null) return; const d = e.clientX - x0; x0 = null; if (Math.abs(d) > 40) go(d < 0 ? 1 : -1); else slide(0, true); });
 $('porthole').addEventListener('pointercancel', () => { x0 = null; slide(0, true); });
 $('porthole').addEventListener('keydown', (e) => { if (e.key === 'ArrowRight') go(1); if (e.key === 'ArrowLeft') go(-1); });
@@ -325,7 +336,8 @@ function frame(now) {
 }
 
 render();
+neighbours();
 fit();
 requestAnimationFrame(frame);
-setTimeout(() => Object.keys(NIGHT_ART).forEach(artReady), 1500); // paint ahead, so night mode is ready before it is chosen
+setTimeout(() => Object.keys(NIGHT_ART).forEach(artReady), 1500); // paint ahead, so the textured surface is ready before it is chosen
 window.Rainroom = { st, Engine }; // for checking from the console
