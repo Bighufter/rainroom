@@ -9,8 +9,9 @@ const NIGHT_PHOTO = { umbrella: 'media/umbrella-1.jpg' };
 const NIGHT_ART = { leaves: 2 }; // paint.js variant
 const VIDEO = { pond: true };
 
-const st = { i: 3, playing: false, rain: 63, size: 72, wind: 4, storm: 58, freq: 1, dark: null, timer: 0 };
+const st = { i: 3, playing: false, rain: 63, size: 72, wind: 4, storm: 58, freq: 1, dark: null, timer: 0, favs: [] };
 try { Object.assign(st, JSON.parse(localStorage.getItem('rainroom') || '{}'), { playing: false, timer: 0 }); } catch (e) { /* first visit */ }
+st.favs = Array.from({ length: 5 }, (_, n) => (Array.isArray(st.favs) && st.favs[n]) || null); // five slots; empty is null
 const save = () => { try { const { playing, timer, ...keep } = st; localStorage.setItem('rainroom', JSON.stringify(keep)); } catch (e) { /* private mode */ } };
 const sysDark = matchMedia('(prefers-color-scheme: dark)');
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -147,13 +148,13 @@ function render() {
   $('windIn').value = st.wind; $('windIn').style.background = track(st.wind / 9); $('windWord').textContent = 'Force ' + st.wind + ' · ' + BFT[st.wind];
   $('stormIn').value = st.storm; $('stormIn').style.background = track(st.storm / 100); $('stormWord').textContent = st.storm < 30 ? 'Far away' : st.storm < 70 ? 'Close' : 'Overhead';
   [...$('freq').children].forEach((b, i) => b.setAttribute('aria-pressed', String(i === st.freq)));
-  renderTimer(); renderSurfaces(); subtitle(true);
+  renderTimer(); renderSurfaces(); subtitle(true); renderFavs();
   Object.assign(Engine.S, { surface: k, rain: st.rain, size: st.size, wind: st.wind * 100 / 9, tpow: st.storm, tfreq: FREQ_TFREQ[st.freq] });
 }
 let lastSub = '';
 function subtitle(force) {
-  const p = Engine.pending, rainPhrase = st.rain < 15 ? 'drizzle' : st.rain < 45 ? 'steady rain' : st.rain < 80 ? 'heavy rain' : 'downpour';
-  const s = SURFS[st.i][1] + ' · ' + rainPhrase + (p ? ' · thunder in ' + Math.max(1, Math.ceil((p.at - performance.now()) / 1000)) + ' s' : '');
+  const p = Engine.pending;
+  const s = SURFS[st.i][1] + ' · ' + rainPhrase(st.rain) + (p ? ' · thunder in ' + Math.max(1, Math.ceil((p.at - performance.now()) / 1000)) + ' s' : '');
   if (force || s !== lastSub) { lastSub = s; $('subtitle').textContent = s; }
 }
 const set = (key) => (e) => { st[key] = +e.target.value; save(); render(); };
@@ -181,14 +182,15 @@ $('ring').addEventListener('pointerdown', (e) => {
 const PW = 200; // porthole width in its own (unzoomed) px
 let x0 = null, gliding = false;
 const slide = (dx, anim) => { $('slide').style.transition = anim && !still ? 'transform .32s cubic-bezier(.2,.8,.2,1)' : 'none'; $('slide').style.transform = `translateX(${dx}px)`; };
-function fillPane(el, k) { // a still copy of a surface: drawing, photo, painted texture or the video's first frame
+function fillPane(el, k, w = PW) { // a still copy of a surface: drawing, photo, painted texture or the video's first frame
   if (el.dataset.k === k && (!NIGHT_ART[k] || el.querySelector('canvas'))) return;
   el.dataset.k = k;
-  el.innerHTML = surfaceHTML(k, PW, PW, { dry: true }) + (NIGHT_PHOTO[k] ? `<img class="layer fill" src="${NIGHT_PHOTO[k]}" alt="">` : '') + (VIDEO[k] ? '<img class="layer fill" src="media/pond-poster.jpg" alt="">' : '');
-  const a = artReady(k); if (a) { const c = document.createElement('canvas'); c.className = 'layer'; drawCover(c, a, PW, PW); el.append(c); }
+  el.innerHTML = surfaceHTML(k, w, w, { dry: true }) + (NIGHT_PHOTO[k] ? `<img class="layer fill" src="${NIGHT_PHOTO[k]}" alt="">` : '') + (VIDEO[k] ? '<img class="layer fill" src="media/pond-poster.jpg" alt="">' : '');
+  const a = artReady(k); if (a) { const c = document.createElement('canvas'); c.className = 'layer'; drawCover(c, a, w, w); el.append(c); }
 }
 function neighbours() { const n = SURFS.length; fillPane($('prevPane'), SURFS[(st.i + n - 1) % n][0]); fillPane($('nextPane'), SURFS[(st.i + 1) % n][0]); }
 function pick(i) { if (i === st.i) return; st.i = i; save(); render(); neighbours(); }
+const rainPhrase = (r) => r < 15 ? 'drizzle' : r < 45 ? 'steady rain' : r < 80 ? 'heavy rain' : 'downpour';
 function go(step) { // glide to the neighbour, then make it the surface and put the strip back without a jump
   if (gliding) return;
   const i = (st.i + step + SURFS.length) % SURFS.length;
@@ -202,6 +204,46 @@ $('porthole').addEventListener('pointermove', (e) => { if (x0 != null) slide(Mat
 $('porthole').addEventListener('pointerup', (e) => { if (x0 == null) return; const d = e.clientX - x0; x0 = null; if (Math.abs(d) > 40) go(d < 0 ? 1 : -1); else slide(0, true); });
 $('porthole').addEventListener('pointercancel', () => { x0 = null; slide(0, true); });
 $('porthole').addEventListener('keydown', (e) => { if (e.key === 'ArrowRight') go(1); if (e.key === 'ArrowLeft') go(-1); });
+
+/* ---------- favourites: five slots in a sheet from the star ---------- */
+// A favourite is the sound of the room: surface, rain, drop size, wind, thunder and how often. Theme and timer stay out.
+const FAV_KEYS = ['i', 'rain', 'size', 'wind', 'storm', 'freq'];
+const snap = () => Object.fromEntries(FAV_KEYS.map((k) => [k, st[k]]));
+const same = (f) => !!f && FAV_KEYS.every((k) => f[k] === st[k]);
+const favText = (f) => [SURFS[f.i][1], rainPhrase(f.rain) + ' · wind ' + f.wind + ' · thunder ' + ['never', 'sometimes', 'often'][f.freq]];
+let editing = -1, favsDrawn = '';
+function renderFavs() {
+  const cur = st.favs.findIndex(same);
+  $('star').classList.toggle('on', cur >= 0);
+  $('star').setAttribute('aria-label', cur >= 0 ? 'Favourites, these settings are favourite ' + (cur + 1) : 'Favourites');
+  const key = JSON.stringify(st.favs) + cur + editing; if (key === favsDrawn) return; favsDrawn = key;
+  $('favs').innerHTML = st.favs.map((f, n) => f
+    ? `<li class="fav${n === cur ? ' current' : ''}${n === editing ? ' editing' : ''}"><button class="use" data-n="${n}"><span class="thumb"></span><span><span class="t">${favText(f)[0]}</span><span class="d">${favText(f)[1]}</span></span></button><button class="more" data-n="${n}" aria-label="Options for favourite ${n + 1}">•••</button><span class="opts"><button class="rep" data-n="${n}">Replace</button><button class="del" data-n="${n}">Delete</button></span></li>`
+    : `<li class="fav empty"><button class="use" data-n="${n}"><span class="plus" aria-hidden="true">+</span>Save current settings</button></li>`).join('');
+  $('favs').querySelectorAll('.fav:not(.empty) .thumb').forEach((el, j) => fillPane(el, SURFS[st.favs.filter(Boolean)[j].i][0], 40));
+}
+function openFavs(on) {
+  $('sheet').classList.toggle('open', on); $('scrim').classList.toggle('open', on); $('sheet').style.transform = '';
+  editing = -1; renderFavs();
+  if (on) $('favs').querySelector('button').focus(); else $('star').focus();
+}
+$('star').addEventListener('click', () => openFavs(true));
+$('scrim').addEventListener('click', () => openFavs(false));
+$('grab').addEventListener('click', () => { if (!dragged) openFavs(false); dragged = false; }); // a tap or Enter closes; a drag decides on release
+$('sheet').addEventListener('keydown', (e) => { if (e.key === 'Escape') openFavs(false); });
+$('favs').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return; const n = +b.dataset.n, f = st.favs[n];
+  if (b.classList.contains('more')) { editing = n; renderFavs(); $('favs').querySelector('.editing .rep').focus(); return; }
+  if (b.classList.contains('rep')) { st.favs[n] = snap(); editing = -1; save(); renderFavs(); return; }
+  if (b.classList.contains('del')) { st.favs[n] = null; editing = -1; save(); renderFavs(); return; }
+  if (!f) { st.favs[n] = snap(); save(); renderFavs(); return; } // an empty slot keeps what plays now, the sheet stays open to show it
+  FAV_KEYS.forEach((k) => { st[k] = f[k]; }); save(); render(); neighbours(); openFavs(false);
+});
+// Drag the sheet down to close it, from the grab bar.
+let gy = null, dragged = false;
+$('grab').addEventListener('pointerdown', (e) => { gy = e.clientY; dragged = false; e.currentTarget.setPointerCapture(e.pointerId); $('sheet').style.transition = 'none'; });
+$('grab').addEventListener('pointermove', (e) => { if (gy != null) $('sheet').style.transform = `translateY(${Math.max(0, e.clientY - gy)}px)`; });
+$('grab').addEventListener('pointerup', (e) => { if (gy == null) return; const d = e.clientY - gy; gy = null; $('sheet').style.transition = ''; dragged = Math.abs(d) > 5; if (d > 60) openFavs(false); else $('sheet').style.transform = ''; });
 
 /* ---------- play, sleep timer, keeping the screen on ---------- */
 let lock = null, endAt = 0, leftMs = 0;
