@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rainroom</title>
+<meta name="description" content="Rain to fall asleep to. Choose what the rain falls on, set drop size, wind and thunder, and a sleep timer.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Rainroom">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0A0A0B">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<style>
+/* Rainroom, direction B: an iOS instrument. A porthole shows the surface the rain falls on; the rain dial rings it.
+   Day is a light wash over the surface, night a dark one. Source: design/project/Instrument.dc.html */
+:root{--k:1;--z:1;--bg:#F2F1EE;--ink:#1C1C1E;--sub:#545459;--subBg:#3F3F44;--switch:rgba(120,120,128,.18);--glass:rgba(255,255,255,.25);--sep:rgba(60,60,67,.14);--fill:#1C1C1E;--track:rgba(120,120,128,.22);--seg:rgba(118,118,128,.14);--segOn:#FFFFFF;--segShadow:0 1px 3px rgba(0,0,0,.12);--tick:#C7C7CC;--port:0 10px 30px rgba(40,40,30,.25);--on:#1C1C1E;--off:rgba(60,60,67,.18);color-scheme:light}
+.dark{--bg:#0A0A0B;--ink:#F2F2F7;--sub:rgba(235,235,245,.9);--subBg:rgba(235,235,245,.9);--switch:rgba(118,118,128,.36);--glass:rgba(255,255,255,.12);--sep:rgba(84,84,88,.6);--fill:#F2F2F7;--track:rgba(118,118,128,.4);--seg:rgba(118,118,128,.24);--segOn:#636366;--segShadow:none;--tick:#48484A;--port:0 10px 40px rgba(0,0,0,.7);--on:#F2F2F7;--off:rgba(118,118,128,.36);color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);overscroll-behavior:none}
+body{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',Inter,system-ui,sans-serif;color:var(--ink);-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;transition:background-color .45s ease,color .45s ease}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+.porthole:focus-visible~.port-shadow{outline:2px solid var(--ink);outline-offset:3px} /* the porthole is clipped round, so its ring is drawn on the shadow */
+.bg{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
+.bg>*,.layer{position:absolute;inset:0;width:100%;height:100%}
+.fill{object-fit:cover}
+.wash{transition:opacity .45s ease}
+.wash.night{background:linear-gradient(180deg,rgba(0,0,0,.55),rgba(0,0,0,.6) 45%,rgba(0,0,0,.7))}
+.wash.day{background:linear-gradient(180deg,rgba(242,241,238,.72),rgba(242,241,238,.78))}
+.flash{background:rgba(214,220,255,1);opacity:0}
+#rain{position:fixed;inset:0;width:100vw;height:100dvh;z-index:1;pointer-events:none}
+main{position:relative;z-index:2;min-height:100dvh;max-width:430px;margin:0 auto;display:flex;flex-direction:column;align-items:center;padding:calc(env(safe-area-inset-top) + 8px + 8px * var(--k)) 16px calc(env(safe-area-inset-bottom) + 8px + 8px * var(--k))}
+header{align-self:stretch;padding:0 4px}
+.top{display:flex;align-items:center;justify-content:space-between}
+h1{margin:0;font-size:34px;line-height:1.1;font-weight:700;letter-spacing:-.02em}
+.sub{margin:2px 0 0;font-size:15px;color:var(--subBg);min-height:1.4em}
+.mode{width:72px;height:44px;margin-right:-6px;padding:0;border:0;background:none;display:flex;align-items:center;justify-content:center}
+.mode .track{position:relative;display:block;width:60px;height:32px;border-radius:16px;background:var(--switch);color:var(--sub);transition:background-color .45s ease}
+.mode .ico{position:absolute;top:8px;display:flex}
+.mode .knob{position:absolute;top:2px;left:2px;width:28px;height:28px;border-radius:50%;background:#fff;color:#1C1C1E;box-shadow:0 2px 5px rgba(0,0,0,.25);display:flex;align-items:center;justify-content:center;transition:left .32s cubic-bezier(.3,.7,.2,1)}
+.dark .mode .knob{left:30px}
+.mode .moon,.dark .mode .sun{display:none}.dark .mode .moon{display:flex}
+.dial{position:relative;width:calc(230px * var(--z));height:calc(230px * var(--z));margin-top:calc(10px + 12px * var(--k));flex:none}
+.dial-in{position:absolute;left:0;top:0;width:230px;height:230px;zoom:var(--z)}
+.dial input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;pointer-events:none}
+.ring{position:absolute;inset:0;z-index:1;border-radius:50%;touch-action:none;cursor:grab}
+.dial input:focus-visible~.dot{outline:2px solid var(--ink);outline-offset:2px}
+.arc{position:absolute;inset:0;z-index:2;border-radius:50%;pointer-events:none;-webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 5px),#000 calc(100% - 4px));mask:radial-gradient(farthest-side,transparent calc(100% - 5px),#000 calc(100% - 4px))}
+.dial .dot{position:absolute;z-index:2;width:18px;height:18px;border-radius:50%;pointer-events:none;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+.porthole{position:absolute;inset:15px;z-index:2;border-radius:50%;overflow:hidden;clip-path:circle(50%);touch-action:pan-y;cursor:grab}
+.port-shadow{position:absolute;inset:15px;z-index:2;border-radius:50%;box-shadow:var(--port);pointer-events:none}
+.slide{position:absolute;inset:0}
+.porthole .rim{position:absolute;inset:0;border-radius:50%;pointer-events:none;box-shadow:inset 0 0 0 1px rgba(0,0,0,.1),inset 0 8px 24px rgba(0,0,0,.4)}
+.play{position:absolute;z-index:2;left:68px;top:68px;width:64px;height:64px;border-radius:50%;border:1px solid rgba(255,255,255,.28);background:rgba(10,12,14,.38);-webkit-backdrop-filter:blur(14px) saturate(140%);backdrop-filter:blur(14px) saturate(140%);display:flex;align-items:center;justify-content:center;gap:5px}
+.play .bar{width:5px;height:18px;border-radius:1px;background:#fff}
+.play .tri{width:0;height:0;margin-left:4px;border-style:solid;border-width:10px 0 10px 16px;border-color:transparent transparent transparent #fff}
+.play:not(.on) .bar,.play.on .tri{display:none}
+.label{position:absolute;left:0;right:0;bottom:-34px;z-index:2;text-align:center;pointer-events:none}
+.label p{margin:0}.label .k{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--subBg)}.label .v{font-size:17px;font-weight:600}
+.surfaces{align-self:stretch;display:flex;justify-content:space-between;margin-top:calc(40px + 4px * var(--k));padding:0 2px}
+.surfaces button{border:0;background:none;padding:0;width:56px;display:flex;flex-direction:column;align-items:center;gap:5px}
+.thumb{position:relative;display:block;width:40px;height:40px;border-radius:50%;overflow:hidden;outline-offset:2px;-webkit-mask-image:-webkit-radial-gradient(white,black)}
+.surfaces button[aria-pressed=true] .thumb{outline:2px solid var(--ink)}
+.surfaces .name{font-size:11px;color:var(--subBg)}
+.surfaces button[aria-pressed=true] .name{font-weight:600;color:var(--ink)}
+.panel{position:relative;align-self:stretch;margin-top:calc(10px + 8px * var(--k));border-radius:24px;overflow:hidden;box-shadow:0 6px 6px rgba(0,0,0,.2),0 0 20px rgba(0,0,0,.1)}
+.panel .blur{position:absolute;inset:0;z-index:0;-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);filter:url(#glass-distortion)}
+.panel .tint{position:absolute;inset:0;z-index:1;background:var(--glass);transition:background-color .45s ease}
+.panel .edge{position:absolute;inset:0;z-index:2;border-radius:24px;pointer-events:none;box-shadow:inset 2px 2px 1px 0 rgba(255,255,255,.5),inset -1px -1px 1px 1px rgba(255,255,255,.5)}
+.panel .rows{position:relative;z-index:3;padding:4px 0}
+.row{display:block;padding:calc(6px + 4px * var(--k)) 16px calc(4px + 4px * var(--k));border-bottom:.5px solid var(--sep)}
+.row .head{display:flex;justify-content:space-between;font-size:15px}
+.row .head span+span{color:var(--sub)}
+.ios{-webkit-appearance:none;appearance:none;width:100%;height:28px;margin:4px 0 0;cursor:pointer;background:transparent}
+.ios::-webkit-slider-runnable-track{height:28px;background:transparent}
+.ios::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.25),0 0 0 .5px rgba(0,0,0,.08)}
+.ios::-moz-range-track{height:28px;background:transparent}
+.ios::-moz-range-thumb{width:28px;height:28px;border:0;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.25)}
+.ticks{display:flex;justify-content:space-between;padding:0 13px}
+.ticks span{width:1px;height:5px;background:var(--tick)}
+.seg{display:flex;margin-top:calc(6px + 2px * var(--k));padding:2px;border-radius:9px;background:var(--seg)}
+.seg button{flex:1;min-height:32px;border:0;border-radius:7px;background:transparent;font-size:13px;font-weight:500}
+.seg button[aria-pressed=true]{background:var(--segOn);box-shadow:var(--segShadow);font-weight:600}
+.timer{display:flex;width:100%;min-height:44px;align-items:center;justify-content:space-between;padding:0 16px;border:0;border-top:.5px solid var(--sep);background:none;font-size:15px;text-align:left}
+.timer span{display:flex;align-items:center;gap:8px}
+.timer .val{gap:4px;color:var(--sub);font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="bg" aria-hidden="true">
+  <div id="surfaceBg" class="layer"></div>
+  <img id="photoBg" class="layer fill" src="media/umbrella-1.jpg" alt="" hidden>
+  <canvas id="artBg" class="layer" hidden></canvas>
+  <video id="videoBg" class="layer fill" src="media/pond-loop-720.mp4" poster="media/pond-poster.jpg" muted loop playsinline preload="auto" hidden></video>
+  <div id="night" class="layer wash night"></div>
+  <div id="day" class="layer wash day"></div>
+  <div id="flash" class="layer flash"></div>
+</div>
+<canvas id="rain" aria-hidden="true"></canvas>
+<main>
+  <header>
+    <div class="top">
+      <h1>Rainroom</h1>
+      <button id="mode" class="mode" role="switch" aria-checked="false" aria-label="Dark mode">
+        <span class="track">
+          <span class="ico" style="left:8px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span>
+          <span class="ico" style="right:8px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></span>
+          <span class="knob">
+            <svg class="sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+            <svg class="moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+          </span>
+        </span>
+      </button>
+    </div>
+    <p id="subtitle" class="sub"></p>
+  </header>
+
+  <div class="dial">
+    <div class="dial-in">
+    <input id="rainIn" type="range" aria-label="Rain" min="0" max="100">
+    <div id="arc" class="arc" aria-hidden="true"></div>
+    <div id="dot" class="dot" aria-hidden="true"></div>
+    <div id="ring" class="ring" aria-hidden="true"></div>
+    <div id="porthole" class="porthole" tabindex="0" role="group">
+      <div id="slide" class="slide">
+        <div id="surfacePort" class="layer"></div>
+        <img id="photoPort" class="layer fill" src="media/umbrella-1.jpg" alt="" hidden>
+        <canvas id="artPort" class="layer" hidden></canvas>
+        <video id="videoPort" class="layer fill" src="media/pond-loop-720.mp4" poster="media/pond-poster.jpg" muted loop playsinline preload="auto" hidden></video>
+      </div>
+      <div class="rim"></div>
+      <button id="play" class="play" aria-label="Play"><span class="bar"></span><span class="bar"></span><span class="tri"></span></button>
+    </div>
+    <div class="port-shadow" aria-hidden="true"></div>
+    </div>
+    <div class="label"><p class="k">Rain</p><p id="rainWord" class="v"></p></div>
+  </div>
+
+  <div id="surfaces" class="surfaces" role="group" aria-label="Surface"></div>
+
+  <section class="panel" aria-label="Rain settings">
+    <div class="blur" aria-hidden="true"></div>
+    <div class="tint" aria-hidden="true"></div>
+    <div class="edge" aria-hidden="true"></div>
+    <div class="rows">
+      <label class="row"><span class="head"><span>Drop size</span><span id="sizeWord"></span></span><input id="sizeIn" class="ios" type="range" min="0" max="100"></label>
+      <label class="row"><span class="head"><span>Wind</span><span id="windWord"></span></span><input id="windIn" class="ios" type="range" min="0" max="9" step="1"><span class="ticks" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></label>
+      <div class="row" style="border:0;padding-bottom:calc(8px + 4px * var(--k))">
+        <label style="display:block"><span class="head"><span>Thunder</span><span id="stormWord"></span></span><input id="stormIn" class="ios" type="range" min="0" max="100"></label>
+        <div id="freq" class="seg" role="group" aria-label="How often it thunders"><button>Never</button><button>Sometimes</button><button>Often</button></div>
+      </div>
+      <button id="timer" class="timer"><span><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9.5 2.5h5"/></svg>Sleep timer</span><span class="val"><span id="timerText"></span><svg width="10" height="14" viewBox="0 0 10 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5l3-3 3 3M2 9l3 3 3-3"/></svg></span></button>
+    </div>
+  </section>
+</main>
+<svg aria-hidden="true" width="0" height="0" style="position:absolute">
+  <filter id="glass-distortion" x="0%" y="0%" width="100%" height="100%" filterUnits="objectBoundingBox">
+    <feTurbulence type="fractalNoise" baseFrequency="0.01 0.01" numOctaves="1" seed="5" result="turbulence"/>
+    <feGaussianBlur in="turbulence" stdDeviation="3" result="softMap"/>
+    <feDisplacementMap in="SourceGraphic" in2="softMap" scale="150" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+</svg>
+<script src="paint.js"></script>
+<script src="audio.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
