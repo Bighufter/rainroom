@@ -11,7 +11,7 @@ const Engine = (() => {
     pond: { f: [700, 1500], q: 4, dec: .05, body: null, tone: [500, 1200], bed: ['lowpass', 1800, .5], gain: 1.3 }
   };
   const S = { surface: 'tent', rain: 63, size: 72, wind: 44, tpow: 58, tfreq: 20 }; // all 0..100, as in the prototype
-  let AC = null, out, noise, brown, bedF, bedG, windF, windG, curRate = 0, gust = 0, acc = 0, nextStrike = 0, running = false, pending = null;
+  let AC = null, out, noise, brown, bedF, bedG, windF, windG, curRate = 0, gust = 0, acc = 0, nextStrike = 0, running = false, pending = null, lastNow = 0;
   const SMP = {}, bedGs = {}, TH = { near: [], mid: [], far: [] };
 
   const thunderDelay = (km) => km * 2.9;
@@ -142,7 +142,10 @@ const Engine = (() => {
       for (const k in bedGs) { bedGs[k].gain.setTargetAtTime(running && k === S.surface ? (S.rain / 100) ** 1.1 * 1.1 : 0, t, .25); SMP[k].bed.playbackRate.setTargetAtTime(1.08 - S.size / 100 * .16, t, .3); }
       const b = SURF[S.surface].bed; bedF.type = b[0]; bedF.Q.value = b[2]; bedF.frequency.setTargetAtTime(b[1] * (1.4 - S.size / 100 * .8), t, .2);
       curRate = (S.rain / 100) ** 1.4 * (110 + S.wind * .4 * gust) * (1.6 - S.size / 100 * 1.1); // fine rain = many small drops, fat rain = fewer
-      if (!running) return null;
+      if (now - lastNow > 1000) nextStrike = 0; lastNow = now; // back from another app: plan the next strike anew, no overdue thunder at once
+      // iOS can hold the context suspended or 'interrupted' for a while after an app switch: currentTime stands still,
+      // and drops scheduled meanwhile would all fire together on resume
+      if (!running || AC.state !== 'running') return null;
       acc += curRate * dt; while (acc >= 1) { acc--; dropSound(Math.random(), Math.random() * 2 - 1); }
       let strike = null;
       if (S.tfreq > 0 && now > nextStrike) {
